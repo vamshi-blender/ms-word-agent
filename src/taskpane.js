@@ -5,13 +5,17 @@ const composerElement = document.getElementById("composer");
 const chatInputElement = document.getElementById("chat-input");
 const sendButtonElement = document.getElementById("send-message");
 const clearChatButtonElement = document.getElementById("clear-chat");
-const promptChipElements = Array.from(document.querySelectorAll(".prompt-chip"));
 
 let chatHistory = [];
 let isBusy = false;
 
+function getRequestMessages() {
+  return chatHistory.filter((message) => String(message.content || "").trim().length > 0);
+}
+
 function setStatus(message) {
   statusElement.textContent = message;
+  statusElement.hidden = !message;
 }
 
 function setBusy(nextBusy) {
@@ -19,9 +23,6 @@ function setBusy(nextBusy) {
   chatInputElement.disabled = nextBusy;
   sendButtonElement.disabled = nextBusy;
   clearChatButtonElement.disabled = nextBusy;
-  promptChipElements.forEach((element) => {
-    element.disabled = nextBusy;
-  });
 }
 
 function escapeHtml(value) {
@@ -292,7 +293,7 @@ function renderToolActivity(toolActivity) {
     .map(
       (item) => `
         <span class="tool-badge" title="${escapeHtml(truncateText(item.content, 180))}">
-          ${escapeHtml(item.name)}
+          ${escapeHtml(item.name)}${item.state ? ` (${escapeHtml(item.state)})` : ""}
         </span>
       `
     )
@@ -300,16 +301,55 @@ function renderToolActivity(toolActivity) {
 }
 
 function resetConversation() {
-  chatHistory = [
-    {
-      role: "assistant",
-      content:
-        "I'm ready to help with the active Word document. Ask for a summary, review the selected text, inspect structure, or suggest edits.",
-    },
-  ];
+  chatHistory = [];
   renderMessages();
   renderToolActivity([]);
-  setStatus("Ready. Ask about the current document or the selected text.");
+  setStatus("");
+}
+
+function createAssistantPlaceholder() {
+  const placeholder = {
+    role: "assistant",
+    content: "",
+  };
+  chatHistory.push(placeholder);
+  renderMessages();
+  return placeholder;
+}
+
+async function readNdjsonStream(response, handlers) {
+  if (!response.body) {
+    throw new Error("Streaming is not available in this environment.");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        continue;
+      }
+
+      handlers.onEvent(JSON.parse(trimmed));
+    }
+  }
+
+  const lastLine = buffer.trim();
+  if (lastLine) {
+    handlers.onEvent(JSON.parse(lastLine));
+  }
 }
 
 async function sendMessage(rawMessage) {
@@ -318,6 +358,7 @@ async function sendMessage(rawMessage) {
     return;
   }
 
+  chatHistory = getRequestMessages();
   chatHistory.push({ role: "user", content: message });
   renderMessages();
   renderToolActivity([]);
@@ -327,37 +368,71 @@ async function sendMessage(rawMessage) {
 
   try {
     const context = await collectWordContext();
-    setStatus("Thinking with LangGraph orchestration...");
+    const requestMessages = [...chatHistory];
+    const assistantMessage = createAssistantPlaceholder();
+    setStatus("Streaming response from LangGraph orchestration...");
 
-    const response = await fetch("/api/chat", {
+    const response = await fetch("/api/chat/stream", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        messages: chatHistory,
+        messages: requestMessages,
         context,
       }),
     });
 
-    const payload = await response.json();
     if (!response.ok) {
-      throw new Error(payload.error || "The chat request failed.");
+      const payload = await response.json().catch(() => null);
+      throw new Error(payload?.error || "The chat request failed.");
     }
 
-    chatHistory.push({
-      role: "assistant",
-      content: payload.reply || "I couldn't generate a response.",
+    let finalReply = "";
+    let finalToolActivity = [];
+
+    await readNdjsonStream(response, {
+      onEvent(event) {
+        if (event.type === "token") {
+          assistantMessage.content += event.content || "";
+          renderMessages();
+          return;
+        }
+
+        if (event.type === "tool_activity") {
+          finalToolActivity = event.toolActivity || [];
+          renderToolActivity(finalToolActivity);
+          return;
+        }
+
+        if (event.type === "done") {
+          finalReply = event.reply || assistantMessage.content || "I couldn't generate a response.";
+          assistantMessage.content = finalReply;
+          finalToolActivity = event.toolActivity || finalToolActivity;
+          renderMessages();
+          renderToolActivity(finalToolActivity);
+          return;
+        }
+
+        if (event.type === "error") {
+          throw new Error(event.error || "The streaming chat request failed.");
+        }
+      },
     });
-    renderMessages();
-    renderToolActivity(payload.toolActivity || []);
+
+    if (!assistantMessage.content) {
+      assistantMessage.content = finalReply || "I couldn't generate a response.";
+      renderMessages();
+    }
+
     setStatus(
-      payload.toolActivity?.length
-        ? `Ready. The agent used ${payload.toolActivity.length} tool${payload.toolActivity.length === 1 ? "" : "s"} in the last turn.`
-        : "Ready. The agent answered without needing a tool call this turn."
+      finalToolActivity.length
+        ? `Ready. The agent used ${finalToolActivity.length} tool${finalToolActivity.length === 1 ? "" : "s"} in the last turn.`
+        : ""
     );
   } catch (error) {
     console.error(error);
+    chatHistory = getRequestMessages();
     chatHistory.push({
       role: "assistant",
       content: `I hit a problem while processing that request: ${error.message || error}`,
@@ -385,12 +460,6 @@ Office.onReady((info) => {
   clearChatButtonElement.addEventListener("click", () => {
     resetConversation();
     chatInputElement.focus();
-  });
-
-  promptChipElements.forEach((element) => {
-    element.addEventListener("click", async () => {
-      await sendMessage(element.dataset.prompt || "");
-    });
   });
 
   resetConversation();

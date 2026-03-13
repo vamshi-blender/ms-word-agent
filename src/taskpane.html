@@ -9,53 +9,25 @@
     <link rel="stylesheet" href="/taskpane.css" />
   </head>
   <body>
-    <main class="app-shell">
-      <section class="chat-shell">
-        <header class="chat-header">
-          <div>
-            <p class="kicker">LangGraph + OpenAI</p>
-            <h1>Document Copilot</h1>
-            <p class="header-copy">Ask questions about the active Word document. The agent can decide when to inspect the full document or the current selection.</p>
-          </div>
-          <button id="clear-chat" class="ghost-button" type="button">Clear chat</button>
-        </header>
+    <button id="clear-chat" class="floating-clear" type="button">Clear chat</button>
 
-        <section class="tool-strip" aria-label="Available tools">
-          <div class="tool-pill">
-            <span class="tool-name">read_current_document</span>
-            <span class="tool-copy">Full document context</span>
-          </div>
-          <div class="tool-pill">
-            <span class="tool-name">read_selected_text</span>
-            <span class="tool-copy">Current selection context</span>
-          </div>
-        </section>
-
-        <p id="status" class="status">Preparing Word context…</p>
-
-        <section id="messages" class="messages" aria-live="polite"></section>
-
-        <section id="tool-activity" class="tool-activity" hidden></section>
-
-        <form id="composer" class="composer">
-          <label class="sr-only" for="chat-input">Chat input</label>
-          <textarea
-            id="chat-input"
-            class="chat-input"
-            rows="4"
-            placeholder="Ask about the current document, selected text, structure, formatting, or next edits."
-          ></textarea>
-          <div class="composer-footer">
-            <div class="quick-prompts" aria-label="Suggested prompts">
-              <button class="prompt-chip" type="button" data-prompt="Summarize the current document for me.">Summarize</button>
-              <button class="prompt-chip" type="button" data-prompt="What does the selected text say, and how should I improve it?">Review selection</button>
-              <button class="prompt-chip" type="button" data-prompt="List the main sections and formatting patterns in this document.">Outline structure</button>
-            </div>
-            <button id="send-message" class="send-button" type="submit">Send</button>
-          </div>
-        </form>
-      </section>
+    <main class="chat-stage">
+      <section id="messages" class="messages" aria-live="polite"></section>
+      <section id="tool-activity" class="tool-activity" hidden></section>
+      <p id="status" class="status" hidden></p>
     </main>
+
+    <form id="composer" class="composer">
+      <label class="sr-only" for="chat-input">Chat input</label>
+      <textarea
+        id="chat-input"
+        class="chat-input"
+        rows="3"
+        placeholder="Ask about the current document or selected text..."
+      ></textarea>
+      <button id="send-message" class="send-button" type="submit">Send</button>
+    </form>
+
     <script src="/taskpane.js"></script>
   </body>
 </html>

@@ -55,6 +55,36 @@ async function start() {
     }
   });
 
+  app.post("/api/chat/stream", async (req, res) => {
+    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+
+    try {
+      const { streamWordAgentResponse } = await getAgentModule();
+
+      for await (const event of streamWordAgentResponse({
+        apiKey: process.env.OPENAI_API_KEY,
+        modelName: process.env.OPENAI_MODEL || "gpt-5.4-2026-03-05",
+        messages: req.body?.messages ?? [],
+        context: req.body?.context ?? {},
+      })) {
+        res.write(`${JSON.stringify(event)}\n`);
+      }
+
+      res.end();
+    } catch (error) {
+      console.error("Streaming chat request failed.", error);
+      res.write(
+        `${JSON.stringify({
+          type: "error",
+          error: error.message || "Unknown server error.",
+        })}\n`
+      );
+      res.end();
+    }
+  });
+
   https.createServer(httpsOptions, app).listen(port, () => {
     console.log(`Word add-in server running at https://localhost:${port}`);
   });

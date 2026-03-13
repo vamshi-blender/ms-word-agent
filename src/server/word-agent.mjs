@@ -1,5 +1,6 @@
 import { AIMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { tool } from "@langchain/core/tools";
+import { concat } from "@langchain/core/utils/stream";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
 import { END, MessagesAnnotation, START, StateGraph } from "@langchain/langgraph";
 import { ChatOpenAI } from "@langchain/openai";
@@ -64,6 +65,17 @@ function toLangChainMessage(message) {
   return new HumanMessage(message.content);
 }
 
+function createModel(apiKey, modelName) {
+  return new ChatOpenAI({
+    apiKey,
+    model: modelName,
+    temperature: 0.2,
+    reasoning: {
+      effort: "none",
+    },
+  });
+}
+
 function createWordTools(context) {
   const readCurrentDocument = tool(
     async () =>
@@ -107,24 +119,10 @@ function buildSystemPrompt() {
   ].join(" ");
 }
 
-export async function createWordAgentResponse({ apiKey, modelName, messages, context }) {
-  const safeMessages = z.array(chatMessageSchema).parse(messages);
-  const safeContext = documentContextSchema.parse(context);
-
-  if (!apiKey || apiKey === "your_openai_api_key_here") {
-    throw new Error("OPENAI_API_KEY is not configured. Add a real key in the .env file.");
-  }
-
-  const tools = createWordTools(safeContext);
+function createWordGraph({ apiKey, modelName, context }) {
+  const tools = createWordTools(context);
   const toolNode = new ToolNode(tools);
-  const model = new ChatOpenAI({
-    apiKey,
-    model: modelName,
-    temperature: 0.2,
-    reasoning: {
-      effort: "none",
-    },
-  });
+  const model = createModel(apiKey, modelName);
   const modelWithTools = model.bindTools(tools);
 
   const callModel = async (state) => ({
@@ -153,6 +151,28 @@ export async function createWordAgentResponse({ apiKey, modelName, messages, con
     .addEdge("tools", "agent")
     .compile();
 
+  return { graph };
+}
+
+function serializeToolActivity(messages) {
+  return messages
+    .filter((message) => message?.getType?.() === "tool")
+    .map((message) => ({
+      name: message.name || "tool",
+      content: contentToText(message.content),
+    }));
+}
+
+export async function createWordAgentResponse({ apiKey, modelName, messages, context }) {
+  const safeMessages = z.array(chatMessageSchema).parse(messages);
+  const safeContext = documentContextSchema.parse(context);
+
+  if (!apiKey || apiKey === "your_openai_api_key_here") {
+    throw new Error("OPENAI_API_KEY is not configured. Add a real key in the .env file.");
+  }
+
+  const { graph } = createWordGraph({ apiKey, modelName, context: safeContext });
+
   const result = await graph.invoke({
     messages: safeMessages.map(toLangChainMessage),
   });
@@ -161,13 +181,109 @@ export async function createWordAgentResponse({ apiKey, modelName, messages, con
     .reverse()
     .find((message) => message instanceof AIMessage);
 
-  const toolMessages = result.messages.filter((message) => message?.getType?.() === "tool");
-
   return {
     reply: assistantMessage ? contentToText(assistantMessage.content) : "I couldn't generate a response.",
-    toolActivity: toolMessages.map((message) => ({
-      name: message.name || "tool",
-      content: contentToText(message.content),
-    })),
+    toolActivity: serializeToolActivity(result.messages),
+  };
+}
+
+export async function* streamWordAgentResponse({ apiKey, modelName, messages, context }) {
+  const safeMessages = z.array(chatMessageSchema).parse(messages);
+  const safeContext = documentContextSchema.parse(context);
+
+  if (!apiKey || apiKey === "your_openai_api_key_here") {
+    throw new Error("OPENAI_API_KEY is not configured. Add a real key in the .env file.");
+  }
+
+  let reply = "";
+  const toolProgress = new Map();
+  const tools = createWordTools(safeContext);
+  const toolsByName = Object.fromEntries(tools.map((currentTool) => [currentTool.name, currentTool]));
+  const model = createModel(apiKey, modelName);
+  const modelWithTools = model.bindTools(tools);
+  const conversation = [new SystemMessage(buildSystemPrompt()), ...safeMessages.map(toLangChainMessage)];
+
+  const getToolActivity = () =>
+    Array.from(toolProgress.values()).map((tool) => ({
+      name: tool.name,
+      state: tool.state,
+      content: tool.content,
+    }));
+
+  for (let step = 0; step < 8; step += 1) {
+    const stream = await modelWithTools.stream(conversation);
+    let fullMessage;
+
+    for await (const chunk of stream) {
+      fullMessage = fullMessage ? concat(fullMessage, chunk) : chunk;
+      const text = contentToText(chunk.content);
+      if (text) {
+        reply += text;
+        yield {
+          type: "token",
+          content: text,
+        };
+      }
+    }
+
+    if (!fullMessage) {
+      break;
+    }
+
+    conversation.push(fullMessage);
+    const toolCalls = fullMessage.tool_calls || [];
+    if (!toolCalls.length) {
+      reply = contentToText(fullMessage.content) || reply;
+      break;
+    }
+
+    for (const toolCall of toolCalls) {
+      const currentTool = toolsByName[toolCall.name];
+      if (!currentTool) {
+        throw new Error(`Unknown tool requested by the model: ${toolCall.name}`);
+      }
+
+      toolProgress.set(toolCall.id, {
+        name: toolCall.name,
+        state: "starting",
+        content: stringifyPayload(toolCall.args ?? {}),
+      });
+      yield {
+        type: "tool_activity",
+        toolActivity: getToolActivity(),
+      };
+
+      try {
+        const toolResult = await currentTool.invoke(toolCall);
+        conversation.push(toolResult);
+        toolProgress.set(toolCall.id, {
+          name: toolCall.name,
+          state: "completed",
+          content: contentToText(toolResult.content),
+        });
+      } catch (error) {
+        toolProgress.set(toolCall.id, {
+          name: toolCall.name,
+          state: "error",
+          content: String(error.message || error),
+        });
+        yield {
+          type: "tool_activity",
+          toolActivity: getToolActivity(),
+        };
+        throw error;
+      }
+
+      yield {
+        type: "tool_activity",
+        toolActivity: getToolActivity(),
+      };
+    }
+  }
+
+  yield {
+    type: "done",
+    reply: reply.trim(),
+    toolActivity: getToolActivity(),
   };
 }
