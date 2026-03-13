@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=Edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Document Reader</title>
+    <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+    <link rel="stylesheet" href="/taskpane.css" />
+  </head>
+  <body>
+    <main class="app">
+      <section class="hero">
+        <p class="eyebrow">Word Add-in</p>
+        <h1>AI Document Reader</h1>
+        <p class="subtitle">Read the active document and preview its text here.</p>
+      </section>
+      <section class="panel">
+        <button id="read-document" class="button">Read Current Document</button>
+        <p id="status" class="status">Ready.</p>
+        <textarea id="document-text" class="output" readonly placeholder="Document text will appear here."></textarea>
+      </section>
+    </main>
+    <script src="/taskpane.js"></script>
+  </body>
+</html>

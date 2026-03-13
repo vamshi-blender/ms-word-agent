@@ -1,0 +1,21 @@
+{
+  "name": "word-ai-taskpane-addin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A simple Word add-in that reads the current document text into a task pane.",
+  "scripts": {
+    "setup-certs": "office-addin-dev-certs install",
+    "dev-server": "node server.js",
+    "start": "office-addin-debugging start manifest.xml desktop --app word --dev-server \"npm run dev-server\" --dev-server-port 3000",
+    "stop": "office-addin-debugging stop manifest.xml",
+    "validate": "office-addin-manifest validate manifest.xml"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "office-addin-debugging": "^6.0.6",
+    "office-addin-dev-certs": "^2.0.6",
+    "office-addin-manifest": "^2.1.2"
+  }
+}
