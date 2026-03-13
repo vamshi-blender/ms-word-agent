@@ -1,21 +1,34 @@
 # Word AI Task Pane Add-in
 
-This is a minimal Microsoft Word add-in that reads the active document body and shows the text inside a task pane.
+This project is now a Word taskpane chatbot backed by LangGraph orchestration and OpenAI.
 
-## What it does
+## What changed
 
-- Adds an `Open Reader` button to the Word `Home` tab
-- Opens a task pane
-- Reads the current document text with `Word.run(...)`
-- Displays the text inside the task pane
+- Replaced the old reader-only taskpane with a chat UI
+- Added a backend `/api/chat` endpoint
+- Added a LangGraph agent that can choose between Word tools
+- Converted the existing document readers into agent tools:
+  - `read_current_document`
+  - `read_selected_text`
+- Moved the OpenAI model and API key into `.env`
 
-## Project files
+## Architecture
 
-- `manifest.xml`: Office add-in manifest
-- `server.js`: Local HTTPS server for Office to load the add-in
-- `src/taskpane.html`: Task pane markup
-- `src/taskpane.js`: Word API logic to read the document
-- `src/taskpane.css`: Task pane styling
+- `src/taskpane.js`: Collects live Word context from Office.js and sends chat turns to the backend
+- `src/server/word-agent.mjs`: LangGraph orchestration, OpenAI model binding, and tool definitions
+- `server.js`: Local HTTPS dev server plus the chat API
+
+The browser never calls OpenAI directly. The taskpane reads the Word document and selection locally, then sends that structured context to the server for the agent to use as tools.
+
+## Environment
+
+Create or update `.env`:
+
+```env
+OPENAI_API_KEY=your_openai_api_key_here
+OPENAI_MODEL=gpt-5.4-2026-03-05
+PORT=3000
+```
 
 ## Run locally
 
@@ -37,12 +50,10 @@ npm run setup-certs
 npm start
 ```
 
-4. Stop the debugging session when finished:
+4. Optional smoke check for the LangGraph agent:
 
 ```powershell
-npm run stop
+npm run check
 ```
 
-## Important note for OpenAI integration
-
-When we add the OpenAI API, do not put your OpenAI API key in `taskpane.js` or any browser-side file. This add-in runs client-side, so the API call should go through your own backend service.
+If `OPENAI_API_KEY` is still a placeholder, the smoke check will skip the live model call.

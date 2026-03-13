@@ -8,10 +8,16 @@
     "dev-server": "node server.js",
     "start": "office-addin-debugging start manifest.xml desktop --app word --dev-server \"npm run dev-server\" --dev-server-port 3000",
     "stop": "office-addin-debugging stop manifest.xml",
-    "validate": "office-addin-manifest validate manifest.xml"
+    "validate": "office-addin-manifest validate manifest.xml",
+    "check": "node -e \"require('./src/server/agent-smoke.cjs').run()\""
   },
   "dependencies": {
-    "express": "^4.21.2"
+    "@langchain/core": "^0.3.66",
+    "@langchain/langgraph": "^0.2.74",
+    "@langchain/openai": "^0.5.16",
+    "dotenv": "^16.6.1",
+    "express": "^4.21.2",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "office-addin-debugging": "^6.0.6",
