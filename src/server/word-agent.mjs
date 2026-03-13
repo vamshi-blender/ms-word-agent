@@ -1,4 +1,5 @@
 import { AIMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
+import { ToolMessage } from "@langchain/core/messages";
 import { tool } from "@langchain/core/tools";
 import { concat } from "@langchain/core/utils/stream";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
@@ -21,12 +22,121 @@ const documentContextSchema = z.object({
   }),
 });
 
-const roleSchema = z.enum(["user", "assistant"]);
-
-const chatMessageSchema = z.object({
-  role: roleSchema,
+const toolCallSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  type: z.literal("tool_call").default("tool_call"),
+  args: z.record(z.any()).default({}),
+});
+const userMessageSchema = z.object({
+  role: z.literal("user"),
   content: z.string().min(1),
 });
+const assistantMessageSchema = z.object({
+  role: z.literal("assistant"),
+  content: z.string().default(""),
+  toolCalls: z.array(toolCallSchema).optional(),
+});
+const toolResponseMessageSchema = z.object({
+  role: z.literal("tool"),
+  content: z.string().min(1),
+  toolCallId: z.string().min(1),
+  name: z.string().min(1),
+});
+const chatMessageSchema = z.union([
+  userMessageSchema,
+  assistantMessageSchema,
+  toolResponseMessageSchema,
+]);
+const targetSchema = z.enum(["selection", "search"]);
+const writeOperationPayloadSchema = z.object({
+  kind: z.literal("frontend_write_operation"),
+  operation: z.object({
+    tool: z.enum(["insert_text", "edit_text", "apply_formatting", "delete_text"]),
+    args: z.record(z.any()),
+  }),
+});
+
+const insertTextSchema = z
+  .object({
+    text: z.string().min(1),
+    target: targetSchema,
+    searchText: z.string().optional(),
+    insertLocation: z.enum(["after", "before", "end", "start"]),
+    asParagraph: z.boolean(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.target === "search" && !value.searchText?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["searchText"],
+        message: "searchText is required when target is search.",
+      });
+    }
+  });
+
+const editTextSchema = z
+  .object({
+    target: targetSchema,
+    searchText: z.string().optional(),
+    newText: z.string(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.target === "search" && !value.searchText?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["searchText"],
+        message: "searchText is required when target is search.",
+      });
+    }
+  });
+
+const formattingSchema = z
+  .object({
+    bold: z.boolean().optional(),
+    italic: z.boolean().optional(),
+    underline: z.boolean().optional(),
+    fontSize: z.number().positive().optional(),
+    fontName: z.string().min(1).optional(),
+    color: z
+      .string()
+      .regex(/^[0-9A-Fa-f]{6}$/)
+      .optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: "At least one formatting field is required.",
+  });
+
+const applyFormattingSchema = z
+  .object({
+    target: targetSchema,
+    searchText: z.string().optional(),
+    formatting: formattingSchema,
+  })
+  .superRefine((value, ctx) => {
+    if (value.target === "search" && !value.searchText?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["searchText"],
+        message: "searchText is required when target is search.",
+      });
+    }
+  });
+
+const deleteTextSchema = z
+  .object({
+    target: targetSchema,
+    searchText: z.string().optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.target === "search" && !value.searchText?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["searchText"],
+        message: "searchText is required when target is search.",
+      });
+    }
+  });
 
 function stringifyPayload(payload) {
   return JSON.stringify(payload, null, 2);
@@ -58,8 +168,19 @@ function contentToText(content) {
 }
 
 function toLangChainMessage(message) {
+  if (message.role === "tool") {
+    return new ToolMessage({
+      content: message.content,
+      name: message.name,
+      tool_call_id: message.toolCallId,
+    });
+  }
+
   if (message.role === "assistant") {
-    return new AIMessage(message.content);
+    return new AIMessage({
+      content: message.content,
+      tool_calls: message.toolCalls,
+    });
   }
 
   return new HumanMessage(message.content);
@@ -105,7 +226,75 @@ function createWordTools(context) {
     }
   );
 
-  return [readCurrentDocument, readSelectedText];
+  const insertText = tool(
+    async (args) =>
+      stringifyPayload({
+        kind: "frontend_write_operation",
+        operation: {
+          tool: "insert_text",
+          args,
+        },
+      }),
+    {
+      name: "insert_text",
+      description:
+        "Insert new text or a paragraph at the current selection or relative to the first search match. Use for adding content. Only issue one write tool call at a time.",
+      schema: insertTextSchema,
+    }
+  );
+
+  const editText = tool(
+    async (args) =>
+      stringifyPayload({
+        kind: "frontend_write_operation",
+        operation: {
+          tool: "edit_text",
+          args,
+        },
+      }),
+    {
+      name: "edit_text",
+      description:
+        "Replace existing text in the current selection or the first search match. Use when the user wants wording changed while preserving the document structure. Only issue one write tool call at a time.",
+      schema: editTextSchema,
+    }
+  );
+
+  const applyFormatting = tool(
+    async (args) =>
+      stringifyPayload({
+        kind: "frontend_write_operation",
+        operation: {
+          tool: "apply_formatting",
+          args,
+        },
+      }),
+    {
+      name: "apply_formatting",
+      description:
+        "Apply character formatting to the current selection or the first search match. Use for bold, italic, underline, font size, font name, or color changes. Only issue one write tool call at a time.",
+      schema: applyFormattingSchema,
+    }
+  );
+
+  const deleteText = tool(
+    async (args) =>
+      stringifyPayload({
+        kind: "frontend_write_operation",
+        operation: {
+          tool: "delete_text",
+          args,
+        },
+      }),
+    {
+      name: "delete_text",
+      description:
+        "Delete text from the current selection or the first search match. Only issue one write tool call at a time.",
+      schema: deleteTextSchema,
+    }
+  );
+
+  return [readCurrentDocument, readSelectedText, insertText, editText, applyFormatting, deleteText];
 }
 
 function buildSystemPrompt() {
@@ -114,6 +303,8 @@ function buildSystemPrompt() {
     "Use tools instead of guessing whenever you need the live document or selection.",
     "Prefer read_selected_text when the user asks about selected text, highlighted text, or a specific passage.",
     "Prefer read_current_document for summaries, document-wide structure, formatting, themes, action items, or comparisons across sections.",
+    "All document modifications must go through the write tools insert_text, edit_text, apply_formatting, or delete_text.",
+    "For write operations, issue at most one write tool call at a time.",
     "If selection is empty, acknowledge that cleanly and continue helping with the full document when appropriate.",
     "Be concise, practical, and explicit about what you inferred from the available Word context.",
   ].join(" ");
@@ -161,6 +352,14 @@ function serializeToolActivity(messages) {
       name: message.name || "tool",
       content: contentToText(message.content),
     }));
+}
+
+function parseFrontendWritePayload(content) {
+  try {
+    return writeOperationPayloadSchema.parse(JSON.parse(content));
+  } catch {
+    return null;
+  }
 }
 
 export async function createWordAgentResponse({ apiKey, modelName, messages, context }) {
@@ -255,6 +454,32 @@ export async function* streamWordAgentResponse({ apiKey, modelName, messages, co
 
       try {
         const toolResult = await currentTool.invoke(toolCall);
+        const frontendWritePayload = parseFrontendWritePayload(toolResult.content);
+
+        if (frontendWritePayload) {
+          yield {
+            type: "tool_request",
+            assistantToolCall: {
+              role: "assistant",
+              content: contentToText(fullMessage.content),
+              toolCalls: [
+                {
+                  id: toolCall.id,
+                  name: toolCall.name,
+                  type: "tool_call",
+                  args: toolCall.args ?? {},
+                },
+              ],
+            },
+            request: {
+              toolCallId: toolCall.id,
+              name: toolCall.name,
+              operation: frontendWritePayload.operation,
+            },
+          };
+          return;
+        }
+
         conversation.push(toolResult);
         toolProgress.set(toolCall.id, {
           name: toolCall.name,

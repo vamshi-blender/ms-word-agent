@@ -10,7 +10,29 @@ let chatHistory = [];
 let isBusy = false;
 
 function getRequestMessages() {
-  return chatHistory.filter((message) => String(message.content || "").trim().length > 0);
+  return chatHistory.filter((message) => {
+    if (message.role === "assistant") {
+      return String(message.content || "").trim().length > 0 || Array.isArray(message.toolCalls) && message.toolCalls.length > 0;
+    }
+
+    if (message.role === "tool") {
+      return (
+        String(message.content || "").trim().length > 0 &&
+        String(message.toolCallId || "").trim().length > 0 &&
+        String(message.name || "").trim().length > 0
+      );
+    }
+
+    return String(message.content || "").trim().length > 0;
+  });
+}
+
+function getRenderableMessages() {
+  return chatHistory.filter(
+    (message) =>
+      (message.role === "assistant" || message.role === "user") &&
+      String(message.content || "").trim().length > 0
+  );
 }
 
 function setStatus(message) {
@@ -267,7 +289,7 @@ function scrollMessagesToBottom() {
 }
 
 function renderMessages() {
-  messagesElement.innerHTML = chatHistory
+  messagesElement.innerHTML = getRenderableMessages()
     .map(
       (message) => `
         <article class="message message-${escapeHtml(message.role)}">
@@ -342,14 +364,321 @@ async function readNdjsonStream(response, handlers) {
         continue;
       }
 
-      handlers.onEvent(JSON.parse(trimmed));
+      await handlers.onEvent(JSON.parse(trimmed));
     }
   }
 
   const lastLine = buffer.trim();
   if (lastLine) {
-    handlers.onEvent(JSON.parse(lastLine));
+    await handlers.onEvent(JSON.parse(lastLine));
   }
+}
+
+async function resolveTargetRange(context, target, searchText, options = {}) {
+  const allowEmptySelection = Boolean(options.allowEmptySelection);
+
+  if (target === "selection") {
+    const range = context.document.getSelection();
+    range.load("text");
+    await context.sync();
+
+    if (!allowEmptySelection && !range.text.trim()) {
+      throw new Error("No text is currently selected in Word.");
+    }
+
+    return {
+      range,
+      matchedText: range.text || "",
+    };
+  }
+
+  const searchResults = context.document.body.search(searchText, {
+    matchCase: false,
+    matchWholeWord: false,
+  });
+  searchResults.load("items/text");
+  await context.sync();
+
+  if (!searchResults.items.length) {
+    throw new Error(`Could not find "${searchText}" in the document.`);
+  }
+
+  return {
+    range: searchResults.items[0],
+    matchedText: searchResults.items[0].text || "",
+  };
+}
+
+async function withTrackedChanges(executor) {
+  return Word.run(async (context) => {
+    context.document.load("changeTrackingMode");
+    await context.sync();
+    context.document.changeTrackingMode = Word.ChangeTrackingMode.trackAll;
+    await context.sync();
+
+    try {
+      // Word attributes tracked changes to the signed-in Office identity; we rely on that for AI edits.
+      return await executor(context);
+    } finally {
+      context.document.changeTrackingMode = Word.ChangeTrackingMode.off;
+      await context.sync();
+    }
+  });
+}
+
+function getParagraphInsertLocation(insertLocation) {
+  if (insertLocation === "before" || insertLocation === "start") {
+    return Word.InsertLocation.before;
+  }
+
+  return Word.InsertLocation.after;
+}
+
+function getTextInsertLocation(insertLocation) {
+  if (insertLocation === "before") {
+    return Word.InsertLocation.before;
+  }
+
+  if (insertLocation === "after") {
+    return Word.InsertLocation.after;
+  }
+
+  if (insertLocation === "start") {
+    return Word.InsertLocation.start;
+  }
+
+  return Word.InsertLocation.end;
+}
+
+async function executeInsertText(operationArgs) {
+  return withTrackedChanges(async (context) => {
+    const { range, matchedText } = await resolveTargetRange(
+      context,
+      operationArgs.target,
+      operationArgs.searchText,
+      { allowEmptySelection: true }
+    );
+
+    if (operationArgs.asParagraph) {
+      range.insertParagraph(operationArgs.text, getParagraphInsertLocation(operationArgs.insertLocation));
+    } else {
+      range.insertText(operationArgs.text, getTextInsertLocation(operationArgs.insertLocation));
+    }
+
+    await context.sync();
+
+    return {
+      success: true,
+      action: "insert_text",
+      target: operationArgs.target,
+      matchedText,
+      insertedText: operationArgs.text,
+    };
+  });
+}
+
+async function executeEditText(operationArgs) {
+  return withTrackedChanges(async (context) => {
+    const { range, matchedText } = await resolveTargetRange(context, operationArgs.target, operationArgs.searchText);
+    range.insertText(operationArgs.newText, Word.InsertLocation.replace);
+    await context.sync();
+
+    return {
+      success: true,
+      action: "edit_text",
+      target: operationArgs.target,
+      matchedText,
+      newText: operationArgs.newText,
+    };
+  });
+}
+
+async function executeApplyFormatting(operationArgs) {
+  return withTrackedChanges(async (context) => {
+    const { range, matchedText } = await resolveTargetRange(context, operationArgs.target, operationArgs.searchText);
+    const { formatting } = operationArgs;
+
+    if (typeof formatting.bold === "boolean") {
+      range.font.bold = formatting.bold;
+    }
+
+    if (typeof formatting.italic === "boolean") {
+      range.font.italic = formatting.italic;
+    }
+
+    if (typeof formatting.underline === "boolean") {
+      range.font.underline = formatting.underline ? "Single" : "None";
+    }
+
+    if (typeof formatting.fontSize === "number") {
+      range.font.size = formatting.fontSize;
+    }
+
+    if (typeof formatting.fontName === "string") {
+      range.font.name = formatting.fontName;
+    }
+
+    if (typeof formatting.color === "string") {
+      range.font.color = formatting.color.replace("#", "").toUpperCase();
+    }
+
+    await context.sync();
+
+    return {
+      success: true,
+      action: "apply_formatting",
+      target: operationArgs.target,
+      matchedText,
+      formatting,
+      warning:
+        "Formatting-only changes may not appear as tracked changes in all Word versions. This is a Word API limitation.",
+    };
+  });
+}
+
+async function executeDeleteText(operationArgs) {
+  return withTrackedChanges(async (context) => {
+    const { range, matchedText } = await resolveTargetRange(context, operationArgs.target, operationArgs.searchText);
+    range.insertText("", Word.InsertLocation.replace);
+    await context.sync();
+
+    return {
+      success: true,
+      action: "delete_text",
+      target: operationArgs.target,
+      matchedText,
+    };
+  });
+}
+
+async function executeWriteToolRequest(request) {
+  const { operation } = request;
+
+  switch (operation.tool) {
+    case "insert_text":
+      return executeInsertText(operation.args);
+    case "edit_text":
+      return executeEditText(operation.args);
+    case "apply_formatting":
+      return executeApplyFormatting(operation.args);
+    case "delete_text":
+      return executeDeleteText(operation.args);
+    default:
+      throw new Error(`Unsupported write operation: ${operation.tool}`);
+  }
+}
+
+async function buildToolResponseMessage(request) {
+  try {
+    const result = await executeWriteToolRequest(request);
+    return {
+      role: "tool",
+      name: request.name,
+      toolCallId: request.toolCallId,
+      content: JSON.stringify(result),
+    };
+  } catch (error) {
+    return {
+      role: "tool",
+      name: request.name,
+      toolCallId: request.toolCallId,
+      content: JSON.stringify({
+        success: false,
+        action: request.operation.tool,
+        error: error.message || String(error),
+      }),
+    };
+  }
+}
+
+async function streamAgentTurn(requestMessages, context, assistantMessage) {
+  setStatus("Streaming response from LangGraph orchestration...");
+
+  const response = await fetch("/api/chat/stream", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      messages: requestMessages,
+      context,
+    }),
+  });
+
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new Error(payload?.error || "The chat request failed.");
+  }
+
+  let finalReply = "";
+  let finalToolActivity = [];
+  let pendingToolRequest = null;
+
+  await readNdjsonStream(response, {
+    async onEvent(event) {
+      if (event.type === "token") {
+        assistantMessage.content += event.content || "";
+        renderMessages();
+        return;
+      }
+
+      if (event.type === "tool_activity") {
+        finalToolActivity = event.toolActivity || [];
+        renderToolActivity(finalToolActivity);
+        return;
+      }
+
+      if (event.type === "tool_request") {
+        pendingToolRequest = event;
+        return;
+      }
+
+      if (event.type === "done") {
+        finalReply = event.reply || assistantMessage.content || "I couldn't generate a response.";
+        assistantMessage.content = finalReply;
+        finalToolActivity = event.toolActivity || finalToolActivity;
+        renderMessages();
+        renderToolActivity(finalToolActivity);
+        return;
+      }
+
+      if (event.type === "error") {
+        throw new Error(event.error || "The streaming chat request failed.");
+      }
+    },
+  });
+
+  if (pendingToolRequest) {
+    chatHistory = getRequestMessages();
+    chatHistory = chatHistory.filter((message) => message !== assistantMessage);
+    chatHistory.push(pendingToolRequest.assistantToolCall);
+
+    const toolResponseMessage = await buildToolResponseMessage(pendingToolRequest.request);
+    chatHistory.push(toolResponseMessage);
+    renderToolActivity([
+      {
+        name: pendingToolRequest.request.name,
+        state: JSON.parse(toolResponseMessage.content).success ? "completed" : "error",
+        content: toolResponseMessage.content,
+      },
+    ]);
+
+    const refreshedContext = await collectWordContext();
+    const nextAssistantMessage = createAssistantPlaceholder();
+    await streamAgentTurn(getRequestMessages(), refreshedContext, nextAssistantMessage);
+    return;
+  }
+
+  if (!assistantMessage.content) {
+    assistantMessage.content = finalReply || "I couldn't generate a response.";
+    renderMessages();
+  }
+
+  setStatus(
+    finalToolActivity.length
+      ? `Ready. The agent used ${finalToolActivity.length} tool${finalToolActivity.length === 1 ? "" : "s"} in the last turn.`
+      : ""
+  );
 }
 
 async function sendMessage(rawMessage) {
@@ -370,66 +699,7 @@ async function sendMessage(rawMessage) {
     const context = await collectWordContext();
     const requestMessages = [...chatHistory];
     const assistantMessage = createAssistantPlaceholder();
-    setStatus("Streaming response from LangGraph orchestration...");
-
-    const response = await fetch("/api/chat/stream", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        messages: requestMessages,
-        context,
-      }),
-    });
-
-    if (!response.ok) {
-      const payload = await response.json().catch(() => null);
-      throw new Error(payload?.error || "The chat request failed.");
-    }
-
-    let finalReply = "";
-    let finalToolActivity = [];
-
-    await readNdjsonStream(response, {
-      onEvent(event) {
-        if (event.type === "token") {
-          assistantMessage.content += event.content || "";
-          renderMessages();
-          return;
-        }
-
-        if (event.type === "tool_activity") {
-          finalToolActivity = event.toolActivity || [];
-          renderToolActivity(finalToolActivity);
-          return;
-        }
-
-        if (event.type === "done") {
-          finalReply = event.reply || assistantMessage.content || "I couldn't generate a response.";
-          assistantMessage.content = finalReply;
-          finalToolActivity = event.toolActivity || finalToolActivity;
-          renderMessages();
-          renderToolActivity(finalToolActivity);
-          return;
-        }
-
-        if (event.type === "error") {
-          throw new Error(event.error || "The streaming chat request failed.");
-        }
-      },
-    });
-
-    if (!assistantMessage.content) {
-      assistantMessage.content = finalReply || "I couldn't generate a response.";
-      renderMessages();
-    }
-
-    setStatus(
-      finalToolActivity.length
-        ? `Ready. The agent used ${finalToolActivity.length} tool${finalToolActivity.length === 1 ? "" : "s"} in the last turn.`
-        : ""
-    );
+    await streamAgentTurn(requestMessages, context, assistantMessage);
   } catch (error) {
     console.error(error);
     chatHistory = getRequestMessages();
