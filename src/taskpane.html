@@ -18,7 +18,22 @@
       <section class="panel">
         <button id="read-document" class="button">Read Current Document</button>
         <p id="status" class="status">Ready.</p>
-        <textarea id="document-text" class="output" readonly placeholder="Document text will appear here."></textarea>
+        <section class="content-section">
+          <div class="section-header">
+            <h2>Plain Text</h2>
+            <p class="section-copy">A plain-text snapshot of the current document body.</p>
+          </div>
+          <textarea id="document-text" class="output" readonly placeholder="Document text will appear here."></textarea>
+        </section>
+        <section class="content-section formatting-section">
+          <div class="section-header">
+            <h2>Formatting Details</h2>
+            <p class="section-copy">Structured paragraph and inline formatting data for AI processing.</p>
+          </div>
+          <div id="formatting-details" class="formatting-list">
+            <p class="empty-state">Formatting details will appear here after you read the document.</p>
+          </div>
+        </section>
       </section>
     </main>
     <script src="/taskpane.js"></script>
