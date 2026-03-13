@@ -79,6 +79,18 @@ h1 {
   box-shadow: 0 10px 20px rgba(165, 69, 29, 0.22);
 }
 
+.button-group {
+  display: grid;
+  gap: 10px;
+}
+
+.button-secondary {
+  color: var(--accent-strong);
+  background: rgba(255, 250, 245, 0.92);
+  border: 1px solid rgba(165, 69, 29, 0.22);
+  box-shadow: none;
+}
+
 .button:hover {
   transform: translateY(-1px);
 }
