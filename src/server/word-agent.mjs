@@ -404,6 +404,7 @@ export async function* streamWordAgentResponse({ apiKey, modelName, messages, co
 
   const getToolActivity = () =>
     Array.from(toolProgress.values()).map((tool) => ({
+      toolCallId: tool.toolCallId,
       name: tool.name,
       state: tool.state,
       content: tool.content,
@@ -443,6 +444,7 @@ export async function* streamWordAgentResponse({ apiKey, modelName, messages, co
       }
 
       toolProgress.set(toolCall.id, {
+        toolCallId: toolCall.id,
         name: toolCall.name,
         state: "starting",
         content: stringifyPayload(toolCall.args ?? {}),
@@ -482,12 +484,14 @@ export async function* streamWordAgentResponse({ apiKey, modelName, messages, co
 
         conversation.push(toolResult);
         toolProgress.set(toolCall.id, {
+          toolCallId: toolCall.id,
           name: toolCall.name,
           state: "completed",
           content: contentToText(toolResult.content),
         });
       } catch (error) {
         toolProgress.set(toolCall.id, {
+          toolCallId: toolCall.id,
           name: toolCall.name,
           state: "error",
           content: String(error.message || error),

@@ -70,6 +70,14 @@ body {
   border-color: rgba(47, 34, 25, 0.46);
 }
 
+.message-tool {
+  justify-self: start;
+  max-width: min(92%, 560px);
+  background: rgba(255, 251, 246, 0.72);
+  border-style: dashed;
+  backdrop-filter: blur(8px);
+}
+
 .message-role {
   font-size: 11px;
   font-weight: 700;
@@ -82,6 +90,58 @@ body {
   margin: 0;
   font-size: 15px;
   line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.tool-message-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tool-message-name {
+  margin: 0;
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--brand-strong);
+}
+
+.tool-message-state {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.tool-message-section {
+  display: grid;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(95, 67, 49, 0.1);
+}
+
+.tool-message-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.tool-message-code {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.64);
+  border: 1px solid rgba(95, 67, 49, 0.08);
+  color: var(--text);
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 12px;
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -160,7 +220,8 @@ body {
 }
 
 .send-button,
-.floating-clear {
+.floating-clear,
+.floating-tools-toggle {
   border: 0;
   cursor: pointer;
   transition: transform 120ms ease, opacity 120ms ease, box-shadow 120ms ease;
@@ -191,13 +252,37 @@ body {
   backdrop-filter: blur(10px);
 }
 
+.floating-tools-toggle {
+  position: fixed;
+  top: 14px;
+  right: 110px;
+  z-index: 2;
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  background: rgba(255, 251, 246, 0.88);
+  color: var(--brand-strong);
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 12px 26px rgba(76, 52, 37, 0.12);
+  backdrop-filter: blur(10px);
+}
+
+.floating-tools-toggle.is-active {
+  background: linear-gradient(135deg, var(--brand) 0%, var(--brand-strong) 100%);
+  color: #fff8f1;
+}
+
 .send-button:hover,
-.floating-clear:hover {
+.floating-clear:hover,
+.floating-tools-toggle:hover {
   transform: translateY(-1px);
 }
 
 .send-button:disabled,
 .floating-clear:disabled,
+.floating-tools-toggle:disabled,
 .chat-input:disabled {
   cursor: progress;
   opacity: 0.72;
@@ -249,6 +334,10 @@ body {
     right: 10px;
     bottom: 10px;
     grid-template-columns: 1fr;
+  }
+
+  .floating-tools-toggle {
+    right: 106px;
   }
 
   .send-button {

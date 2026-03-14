@@ -5,9 +5,22 @@ const composerElement = document.getElementById("composer");
 const chatInputElement = document.getElementById("chat-input");
 const sendButtonElement = document.getElementById("send-message");
 const clearChatButtonElement = document.getElementById("clear-chat");
+const toggleToolDetailsButtonElement = document.getElementById("toggle-tool-details");
 
 let chatHistory = [];
 let isBusy = false;
+let showToolDetails = false;
+
+function pruneTransientMessages() {
+  chatHistory = chatHistory.filter(
+    (message) =>
+      !(
+        message.role === "assistant" &&
+        !Array.isArray(message.toolCalls) &&
+        !String(message.content || "").trim().length
+      )
+  );
+}
 
 function getRequestMessages() {
   return chatHistory.filter((message) => {
@@ -30,8 +43,11 @@ function getRequestMessages() {
 function getRenderableMessages() {
   return chatHistory.filter(
     (message) =>
-      (message.role === "assistant" || message.role === "user") &&
-      String(message.content || "").trim().length > 0
+      (
+        ((message.role === "assistant" || message.role === "user") &&
+          String(message.content || "").trim().length > 0) ||
+        message.role === "tool_call"
+      )
   );
 }
 
@@ -62,6 +78,124 @@ function truncateText(value, maxLength = 280) {
   }
 
   return value.length > maxLength ? `${value.slice(0, maxLength - 1)}...` : value;
+}
+
+function formatJsonBlock(value) {
+  if (!value) {
+    return "";
+  }
+
+  if (typeof value === "string") {
+    try {
+      return JSON.stringify(JSON.parse(value), null, 2);
+    } catch {
+      return value;
+    }
+  }
+
+  return JSON.stringify(value, null, 2);
+}
+
+function upsertToolCallMessage(tool) {
+  const existing = chatHistory.find(
+    (message) => message.role === "tool_call" && message.toolCallId === tool.toolCallId
+  );
+
+  if (existing) {
+    existing.name = tool.name || existing.name;
+    existing.state = tool.state || existing.state;
+
+    if (typeof tool.args !== "undefined") {
+      existing.args = tool.args;
+    }
+
+    if (typeof tool.response !== "undefined") {
+      existing.response = tool.response;
+    }
+
+    return existing;
+  }
+
+  const message = {
+    role: "tool_call",
+    toolCallId: tool.toolCallId,
+    name: tool.name,
+    state: tool.state || "",
+    args: tool.args,
+    response: tool.response,
+  };
+
+  const insertionIndex = chatHistory.findIndex(
+    (messageEntry) => messageEntry.role === "assistant" && !String(messageEntry.content || "").trim().length
+  );
+
+  if (insertionIndex >= 0) {
+    chatHistory.splice(insertionIndex, 0, message);
+  } else {
+    chatHistory.push(message);
+  }
+
+  return message;
+}
+
+function syncToolMessages(toolActivity) {
+  for (const item of toolActivity || []) {
+    const toolMessage = {
+      toolCallId: item.toolCallId || `${item.name}-${item.state}`,
+      name: item.name || "tool",
+      state: item.state || "",
+    };
+
+    if (item.state === "starting") {
+      toolMessage.args = item.content;
+    } else {
+      toolMessage.response = item.content;
+    }
+
+    upsertToolCallMessage(toolMessage);
+  }
+}
+
+function renderToolMessage(message) {
+  const argsMarkup =
+    showToolDetails && message.args
+      ? `
+        <section class="tool-message-section">
+          <span class="tool-message-label">Arguments</span>
+          <pre class="tool-message-code">${escapeHtml(formatJsonBlock(message.args))}</pre>
+        </section>
+      `
+      : "";
+
+  const responseMarkup =
+    showToolDetails && message.response
+      ? `
+        <section class="tool-message-section">
+          <span class="tool-message-label">Response</span>
+          <pre class="tool-message-code">${escapeHtml(formatJsonBlock(message.response))}</pre>
+        </section>
+      `
+      : "";
+
+  return `
+    <article class="message message-tool">
+      <div class="tool-message-header">
+        <span class="message-role">Tool</span>
+        <span class="tool-message-state">${escapeHtml(message.state || "")}</span>
+      </div>
+      <p class="tool-message-name">${escapeHtml(message.name || "tool")}</p>
+      ${argsMarkup}
+      ${responseMarkup}
+    </article>
+  `;
+}
+
+function updateToolToggleButton() {
+  const hasToolCalls = chatHistory.some((message) => message.role === "tool_call");
+  toggleToolDetailsButtonElement.hidden = !hasToolCalls;
+  toggleToolDetailsButtonElement.classList.toggle("is-active", showToolDetails);
+  toggleToolDetailsButtonElement.setAttribute("aria-pressed", showToolDetails ? "true" : "false");
+  toggleToolDetailsButtonElement.title = showToolDetails ? "Collapse tool details" : "Expand tool details";
 }
 
 function normalizeColor(color) {
@@ -288,19 +422,26 @@ function scrollMessagesToBottom() {
   messagesElement.scrollTop = messagesElement.scrollHeight;
 }
 
-function renderMessages() {
+function renderMessages(options = {}) {
   messagesElement.innerHTML = getRenderableMessages()
-    .map(
-      (message) => `
+    .map((message) => {
+      if (message.role === "tool_call") {
+        return renderToolMessage(message);
+      }
+
+      return `
         <article class="message message-${escapeHtml(message.role)}">
           <span class="message-role">${escapeHtml(message.role === "assistant" ? "Copilot" : "You")}</span>
           <p class="message-body">${escapeHtml(message.content)}</p>
         </article>
-      `
-    )
+      `;
+    })
     .join("");
 
-  scrollMessagesToBottom();
+  updateToolToggleButton();
+  if (options.autoScroll !== false) {
+    scrollMessagesToBottom();
+  }
 }
 
 function renderToolActivity(toolActivity) {
@@ -624,6 +765,8 @@ async function streamAgentTurn(requestMessages, context, assistantMessage) {
 
       if (event.type === "tool_activity") {
         finalToolActivity = event.toolActivity || [];
+        syncToolMessages(finalToolActivity);
+        renderMessages();
         renderToolActivity(finalToolActivity);
         return;
       }
@@ -649,15 +792,24 @@ async function streamAgentTurn(requestMessages, context, assistantMessage) {
   });
 
   if (pendingToolRequest) {
-    chatHistory = getRequestMessages();
+    pruneTransientMessages();
     chatHistory = chatHistory.filter((message) => message !== assistantMessage);
     chatHistory.push(pendingToolRequest.assistantToolCall);
 
     const toolResponseMessage = await buildToolResponseMessage(pendingToolRequest.request);
     chatHistory.push(toolResponseMessage);
+    upsertToolCallMessage({
+      toolCallId: pendingToolRequest.request.toolCallId,
+      name: pendingToolRequest.request.name,
+      state: JSON.parse(toolResponseMessage.content).success ? "completed" : "error",
+      args: JSON.stringify(pendingToolRequest.request.operation.args, null, 2),
+      response: toolResponseMessage.content,
+    });
+    renderMessages();
     renderToolActivity([
       {
         name: pendingToolRequest.request.name,
+        toolCallId: pendingToolRequest.request.toolCallId,
         state: JSON.parse(toolResponseMessage.content).success ? "completed" : "error",
         content: toolResponseMessage.content,
       },
@@ -687,7 +839,7 @@ async function sendMessage(rawMessage) {
     return;
   }
 
-  chatHistory = getRequestMessages();
+  pruneTransientMessages();
   chatHistory.push({ role: "user", content: message });
   renderMessages();
   renderToolActivity([]);
@@ -702,7 +854,7 @@ async function sendMessage(rawMessage) {
     await streamAgentTurn(requestMessages, context, assistantMessage);
   } catch (error) {
     console.error(error);
-    chatHistory = getRequestMessages();
+    pruneTransientMessages();
     chatHistory.push({
       role: "assistant",
       content: `I hit a problem while processing that request: ${error.message || error}`,
@@ -730,6 +882,11 @@ Office.onReady((info) => {
   clearChatButtonElement.addEventListener("click", () => {
     resetConversation();
     chatInputElement.focus();
+  });
+
+  toggleToolDetailsButtonElement.addEventListener("click", () => {
+    showToolDetails = !showToolDetails;
+    renderMessages({ autoScroll: false });
   });
 
   resetConversation();
