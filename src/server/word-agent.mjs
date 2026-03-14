@@ -52,91 +52,205 @@ const targetSchema = z.enum(["selection", "search"]);
 const writeOperationPayloadSchema = z.object({
   kind: z.literal("frontend_write_operation"),
   operation: z.object({
-    tool: z.enum(["insert_text", "edit_text", "apply_formatting", "delete_text"]),
+    tool: z.enum([
+      "write_content",
+      "edit_content",
+      "delete_content",
+      "restructure_content",
+      "clear_formatting",
+      "bulk_edit",
+    ]),
     args: z.record(z.any()),
   }),
 });
+const insertTargetSchema = z.enum(["selection", "search", "end", "start"]);
+const paragraphAlignmentSchema = z.enum(["left", "center", "right", "justified"]);
+const runFormattingSchema = z.object({
+  bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  underline: z.boolean().optional(),
+  fontSize: z.number().positive().optional(),
+  fontName: z.string().min(1).optional(),
+  color: z.string().regex(/^[0-9A-Fa-f]{6}$/).optional(),
+});
+const paragraphRunSchema = z.object({
+  text: z.string(),
+  formatting: runFormattingSchema.optional(),
+});
+const paragraphListSchema = z.object({
+  type: z.enum(["bullet", "number"]),
+  level: z.number().int().min(0).max(8).default(0),
+});
+const paragraphInsertSchema = z.object({
+  style: z.string().default("Normal"),
+  alignment: paragraphAlignmentSchema.optional(),
+  list: paragraphListSchema.optional(),
+  runs: z.array(paragraphRunSchema).min(1),
+});
 
-const insertTextSchema = z
+function validateSearchTarget(value, ctx, pathPrefix = []) {
+  if (value.target === "search" && !value.searchText?.trim()) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [...pathPrefix, "searchText"],
+      message: "searchText is required when target is search.",
+    });
+  }
+}
+
+const writeContentOperationSchema = z
   .object({
-    text: z.string().min(1),
+    target: insertTargetSchema,
+    searchText: z.string().optional(),
+    matchCase: z.boolean().default(false),
+    insertLocation: z.enum(["before", "after", "start", "end"]).default("after"),
+    paragraphs: z.array(paragraphInsertSchema).min(1),
+  })
+  .superRefine((value, ctx) => validateSearchTarget(value, ctx));
+
+const writeContentSchema = z.object({
+  operations: z.array(writeContentOperationSchema).min(1),
+});
+
+const editFormattingSchema = runFormattingSchema.refine((value) => Object.keys(value).length > 0, {
+  message: "At least one formatting field is required.",
+});
+
+const editContentOperationSchema = z
+  .object({
     target: targetSchema,
     searchText: z.string().optional(),
-    insertLocation: z.enum(["after", "before", "end", "start"]),
-    asParagraph: z.boolean(),
+    matchCase: z.boolean().default(false),
+    matchAll: z.boolean().default(false),
+    newText: z.string().optional(),
+    style: z.string().optional(),
+    formatting: editFormattingSchema.optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.target === "search" && !value.searchText?.trim()) {
+    validateSearchTarget(value, ctx);
+    if (value.newText === undefined && !value.style && !value.formatting) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ["searchText"],
-        message: "searchText is required when target is search.",
+        message: "At least one of newText, style, or formatting is required.",
       });
     }
   });
 
-const editTextSchema = z
+const editContentSchema = z.object({
+  operations: z.array(editContentOperationSchema).min(1),
+});
+
+const deleteContentOperationSchema = z
   .object({
     target: targetSchema,
     searchText: z.string().optional(),
-    newText: z.string(),
+    matchCase: z.boolean().default(false),
+    matchAll: z.boolean().default(false),
+  })
+  .superRefine((value, ctx) => validateSearchTarget(value, ctx));
+
+const deleteContentSchema = z.object({
+  operations: z.array(deleteContentOperationSchema).min(1),
+});
+
+const restructureSplitSchema = z.object({
+  action: z.literal("split"),
+  searchText: z.string().min(1),
+  splitBefore: z.boolean().default(true),
+});
+const restructureMergeSchema = z.object({
+  action: z.literal("merge"),
+  searchText: z.string().min(1),
+  mergeWithNext: z.boolean().default(true),
+});
+const restructureReorderSchema = z.object({
+  action: z.literal("reorder"),
+  paragraphIndex: z.number().int().nonnegative(),
+  moveToIndex: z.number().int().nonnegative(),
+});
+const restructureContentSchema = z.object({
+  operations: z.array(
+    z.union([restructureSplitSchema, restructureMergeSchema, restructureReorderSchema])
+  ).min(1),
+});
+
+const clearFormattingOperationSchema = z
+  .object({
+    target: targetSchema,
+    searchText: z.string().optional(),
+    matchCase: z.boolean().default(false),
+    matchAll: z.boolean().default(false),
+  })
+  .superRefine((value, ctx) => validateSearchTarget(value, ctx));
+
+const clearFormattingSchema = z.object({
+  operations: z.array(clearFormattingOperationSchema).min(1),
+});
+
+const bulkInsertOperationSchema = z
+  .object({
+    type: z.literal("insert"),
+    target: insertTargetSchema,
+    searchText: z.string().optional(),
+    matchCase: z.boolean().default(false),
+    insertLocation: z.enum(["before", "after", "start", "end"]).default("after"),
+    paragraphs: z.array(paragraphInsertSchema).min(1),
+  })
+  .superRefine((value, ctx) => validateSearchTarget(value, ctx));
+
+const bulkEditOperationSchema = z
+  .object({
+    type: z.literal("edit"),
+    target: targetSchema,
+    searchText: z.string().optional(),
+    matchCase: z.boolean().default(false),
+    matchAll: z.boolean().default(false),
+    newText: z.string().optional(),
+    style: z.string().optional(),
+    formatting: editFormattingSchema.optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.target === "search" && !value.searchText?.trim()) {
+    validateSearchTarget(value, ctx);
+    if (value.newText === undefined && !value.style && !value.formatting) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ["searchText"],
-        message: "searchText is required when target is search.",
+        message: "Bulk edit operations need newText, style, or formatting.",
       });
     }
   });
 
-const formattingSchema = z
+const bulkDeleteOperationSchema = z
   .object({
-    bold: z.boolean().optional(),
-    italic: z.boolean().optional(),
-    underline: z.boolean().optional(),
-    fontSize: z.number().positive().optional(),
-    fontName: z.string().min(1).optional(),
-    color: z
-      .string()
-      .regex(/^[0-9A-Fa-f]{6}$/)
-      .optional(),
-  })
-  .refine((value) => Object.keys(value).length > 0, {
-    message: "At least one formatting field is required.",
-  });
-
-const applyFormattingSchema = z
-  .object({
+    type: z.literal("delete"),
     target: targetSchema,
     searchText: z.string().optional(),
-    formatting: formattingSchema,
+    matchCase: z.boolean().default(false),
+    matchAll: z.boolean().default(false),
   })
-  .superRefine((value, ctx) => {
-    if (value.target === "search" && !value.searchText?.trim()) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["searchText"],
-        message: "searchText is required when target is search.",
-      });
-    }
-  });
+  .superRefine((value, ctx) => validateSearchTarget(value, ctx));
 
-const deleteTextSchema = z
+const bulkClearFormattingOperationSchema = z
   .object({
+    type: z.literal("clearFormatting"),
     target: targetSchema,
     searchText: z.string().optional(),
+    matchCase: z.boolean().default(false),
+    matchAll: z.boolean().default(false),
   })
-  .superRefine((value, ctx) => {
-    if (value.target === "search" && !value.searchText?.trim()) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["searchText"],
-        message: "searchText is required when target is search.",
-      });
-    }
-  });
+  .superRefine((value, ctx) => validateSearchTarget(value, ctx));
+
+const bulkEditSchema = z.object({
+  operations: z
+    .array(
+      z.union([
+        bulkInsertOperationSchema,
+        bulkEditOperationSchema,
+        bulkDeleteOperationSchema,
+        bulkClearFormattingOperationSchema,
+      ])
+    )
+    .min(1),
+});
 
 function stringifyPayload(payload) {
   return JSON.stringify(payload, null, 2);
@@ -226,75 +340,118 @@ function createWordTools(context) {
     }
   );
 
-  const insertText = tool(
+  const writeContent = tool(
     async (args) =>
       stringifyPayload({
         kind: "frontend_write_operation",
         operation: {
-          tool: "insert_text",
+          tool: "write_content",
           args,
         },
       }),
     {
-      name: "insert_text",
+      name: "write_content",
       description:
-        "Insert new text or a paragraph at the current selection or relative to the first search match. Use for adding content. Only issue one write tool call at a time.",
-      schema: insertTextSchema,
+        "Write new content into the document. Supports batched insertions, paragraph styles, alignment, real bullet or numbered list formatting, and run-level inline formatting. Use this for adding new material.",
+      schema: writeContentSchema,
     }
   );
 
-  const editText = tool(
+  const editContent = tool(
     async (args) =>
       stringifyPayload({
         kind: "frontend_write_operation",
         operation: {
-          tool: "edit_text",
+          tool: "edit_content",
           args,
         },
       }),
     {
-      name: "edit_text",
+      name: "edit_content",
       description:
-        "Replace existing text in the current selection or the first search match. Use when the user wants wording changed while preserving the document structure. Only issue one write tool call at a time.",
-      schema: editTextSchema,
+        "Edit existing content. Supports selection or search targeting, optional text replacement, optional paragraph style changes, and optional character formatting updates.",
+      schema: editContentSchema,
     }
   );
 
-  const applyFormatting = tool(
+  const deleteContent = tool(
     async (args) =>
       stringifyPayload({
         kind: "frontend_write_operation",
         operation: {
-          tool: "apply_formatting",
+          tool: "delete_content",
           args,
         },
       }),
     {
-      name: "apply_formatting",
+      name: "delete_content",
       description:
-        "Apply character formatting to the current selection or the first search match. Use for bold, italic, underline, font size, font name, or color changes. Only issue one write tool call at a time.",
-      schema: applyFormattingSchema,
+        "Delete existing content from the current selection or from search matches. Supports deleting the first match or all matches.",
+      schema: deleteContentSchema,
     }
   );
 
-  const deleteText = tool(
+  const restructureContent = tool(
     async (args) =>
       stringifyPayload({
         kind: "frontend_write_operation",
         operation: {
-          tool: "delete_text",
+          tool: "restructure_content",
           args,
         },
       }),
     {
-      name: "delete_text",
+      name: "restructure_content",
       description:
-        "Delete text from the current selection or the first search match. Only issue one write tool call at a time.",
-      schema: deleteTextSchema,
+        "Perform paragraph-level restructuring such as splitting, merging adjacent paragraphs, or reordering paragraphs by index. Do not use for wording changes.",
+      schema: restructureContentSchema,
     }
   );
 
-  return [readCurrentDocument, readSelectedText, insertText, editText, applyFormatting, deleteText];
+  const clearFormatting = tool(
+    async (args) =>
+      stringifyPayload({
+        kind: "frontend_write_operation",
+        operation: {
+          tool: "clear_formatting",
+          args,
+        },
+      }),
+    {
+      name: "clear_formatting",
+      description:
+        "Clear character-level formatting from a selection or search range and reset it to document defaults. Use this instead of manually unsetting many formatting properties.",
+      schema: clearFormattingSchema,
+    }
+  );
+
+  const bulkEdit = tool(
+    async (args) =>
+      stringifyPayload({
+        kind: "frontend_write_operation",
+        operation: {
+          tool: "bulk_edit",
+          args,
+        },
+      }),
+    {
+      name: "bulk_edit",
+      description:
+        "Perform a mixed batch of insert, edit, delete, and clear-formatting operations in one tracked change block. Insert operations can also create real bullet or numbered lists. Prefer this for compound tasks that would otherwise require multiple write tool calls.",
+      schema: bulkEditSchema,
+    }
+  );
+
+  return [
+    readCurrentDocument,
+    readSelectedText,
+    writeContent,
+    editContent,
+    deleteContent,
+    restructureContent,
+    clearFormatting,
+    bulkEdit,
+  ];
 }
 
 function buildSystemPrompt() {
@@ -303,8 +460,16 @@ function buildSystemPrompt() {
     "Use tools instead of guessing whenever you need the live document or selection.",
     "Prefer read_selected_text when the user asks about selected text, highlighted text, or a specific passage.",
     "Prefer read_current_document for summaries, document-wide structure, formatting, themes, action items, or comparisons across sections.",
-    "All document modifications must go through the write tools insert_text, edit_text, apply_formatting, or delete_text.",
-    "For write operations, issue at most one write tool call at a time.",
+    "All document modifications must go through the write tools write_content, edit_content, delete_content, restructure_content, clear_formatting, or bulk_edit.",
+    "Prefer bulk_edit for any task involving more than one type of operation.",
+    "Use write_content for all new insertions and include run-level formatting in that payload instead of following up with edit_content just for formatting.",
+    "When you want real bullets or numbering, set paragraphs[].list with type bullet or number and a level. Do not fake list formatting by inserting literal bullet characters like • or manual number prefixes.",
+    "Use edit_content with matchAll true when replacing all instances of a word or phrase.",
+    "Use restructure_content only for split, merge, or reorder operations, not for text replacement.",
+    "Use clear_formatting instead of manually zeroing formatting properties through edit_content.",
+    "Always call read_current_document before inserting content so you can match the existing paragraph style and list formatting. When inserting at the end of the document, inspect the last paragraph's style, list type, and list level from the document context and reproduce them exactly in your write_content call — for example, if the last paragraph has style 'List Paragraph' and is a bullet list item at level 0, set style to 'List Paragraph' and list to { type: 'bullet', level: 0 } in the paragraph payload.",
+    "Always call read_current_document or read_selected_text before a write if understanding the existing content or structure matters.",
+    "Never chain more than two tool calls when one bulk_edit call can express the task safely.",
     "If selection is empty, acknowledge that cleanly and continue helping with the full document when appropriate.",
     "Be concise, practical, and explicit about what you inferred from the available Word context.",
   ].join(" ");

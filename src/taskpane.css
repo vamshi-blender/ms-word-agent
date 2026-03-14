@@ -220,6 +220,7 @@ body {
 }
 
 .send-button,
+.floating-copy,
 .floating-clear,
 .floating-tools-toggle {
   border: 0;
@@ -242,11 +243,36 @@ body {
   top: 14px;
   right: 14px;
   z-index: 2;
+  min-height: 42px;
   padding: 10px 14px;
   border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: rgba(255, 251, 246, 0.88);
   color: var(--brand-strong);
   font-size: 13px;
+  line-height: 1;
+  font-weight: 700;
+  box-shadow: 0 12px 26px rgba(76, 52, 37, 0.12);
+  backdrop-filter: blur(10px);
+}
+
+.floating-copy {
+  position: fixed;
+  top: 14px;
+  right: 66px;
+  z-index: 2;
+  min-height: 42px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 251, 246, 0.88);
+  color: var(--brand-strong);
+  font-size: 13px;
+  line-height: 1;
   font-weight: 700;
   box-shadow: 0 12px 26px rgba(76, 52, 37, 0.12);
   backdrop-filter: blur(10px);
@@ -255,15 +281,19 @@ body {
 .floating-tools-toggle {
   position: fixed;
   top: 14px;
-  right: 110px;
+  right: 138px;
   z-index: 2;
   width: 42px;
   height: 42px;
   border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: rgba(255, 251, 246, 0.88);
   color: var(--brand-strong);
   font-family: "Consolas", "Courier New", monospace;
   font-size: 13px;
+  line-height: 1;
   font-weight: 700;
   box-shadow: 0 12px 26px rgba(76, 52, 37, 0.12);
   backdrop-filter: blur(10px);
@@ -275,12 +305,14 @@ body {
 }
 
 .send-button:hover,
+.floating-copy:hover,
 .floating-clear:hover,
 .floating-tools-toggle:hover {
   transform: translateY(-1px);
 }
 
 .send-button:disabled,
+.floating-copy:disabled,
 .floating-clear:disabled,
 .floating-tools-toggle:disabled,
 .chat-input:disabled {
@@ -337,7 +369,7 @@ body {
   }
 
   .floating-tools-toggle {
-    right: 106px;
+    right: 134px;
   }
 
   .send-button {
