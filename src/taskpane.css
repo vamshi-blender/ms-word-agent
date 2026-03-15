@@ -26,7 +26,7 @@ body {
 body {
   min-height: 100vh;
   color: var(--text);
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: "Poppins", sans-serif;
   background:
     radial-gradient(circle at top left, rgba(253, 207, 162, 0.82), transparent 24%),
     radial-gradient(circle at 85% 16%, rgba(255, 241, 223, 0.68), transparent 18%),
@@ -50,11 +50,10 @@ body {
   display: grid;
   gap: 6px;
   max-width: min(92%, 520px);
-  padding: 14px 16px;
+  padding: 8px 12px;
   border: 1px solid var(--line);
-  border-radius: 22px;
+  border-radius: 14px;
   box-shadow: var(--shadow);
-  animation: slide-up 180ms ease-out;
 }
 
 .message-assistant {
@@ -88,7 +87,7 @@ body {
 
 .message-body {
   margin: 0;
-  font-size: 15px;
+  font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
@@ -201,16 +200,16 @@ body {
 
 .chat-input {
   width: 100%;
-  min-height: 58px;
-  max-height: 180px;
+  min-height: 50px;
+  max-height: 160px;
   resize: none;
-  padding: 14px 16px;
+  padding: 12px 14px;
   border: 1px solid rgba(95, 67, 49, 0.12);
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.78);
   color: var(--text);
   font: inherit;
-  font-size: 15px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -243,48 +242,50 @@ body {
   top: 14px;
   right: 14px;
   z-index: 2;
-  min-height: 42px;
-  padding: 10px 14px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: rgba(255, 251, 246, 0.88);
   color: var(--brand-strong);
-  font-size: 13px;
+  font-size: 18px;
   line-height: 1;
-  font-weight: 700;
-  box-shadow: 0 12px 26px rgba(76, 52, 37, 0.12);
+  font-weight: 400;
+  box-shadow: 0 8px 20px rgba(76, 52, 37, 0.12);
   backdrop-filter: blur(10px);
 }
 
 .floating-copy {
   position: fixed;
   top: 14px;
-  right: 66px;
+  right: 58px;
   z-index: 2;
-  min-height: 42px;
-  padding: 10px 14px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: rgba(255, 251, 246, 0.88);
   color: var(--brand-strong);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1;
   font-weight: 700;
-  box-shadow: 0 12px 26px rgba(76, 52, 37, 0.12);
+  box-shadow: 0 8px 20px rgba(76, 52, 37, 0.12);
   backdrop-filter: blur(10px);
 }
 
 .floating-tools-toggle {
   position: fixed;
   top: 14px;
-  right: 138px;
+  right: 102px;
   z-index: 2;
-  width: 42px;
-  height: 42px;
+  width: 36px;
+  height: 36px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
@@ -292,10 +293,10 @@ body {
   background: rgba(255, 251, 246, 0.88);
   color: var(--brand-strong);
   font-family: "Consolas", "Courier New", monospace;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1;
   font-weight: 700;
-  box-shadow: 0 12px 26px rgba(76, 52, 37, 0.12);
+  box-shadow: 0 8px 20px rgba(76, 52, 37, 0.12);
   backdrop-filter: blur(10px);
 }
 
@@ -332,17 +333,6 @@ body {
   border: 0;
 }
 
-@keyframes slide-up {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
 
 @media (max-width: 640px) {
   .chat-stage {
@@ -369,7 +359,7 @@ body {
   }
 
   .floating-tools-toggle {
-    right: 134px;
+    right: 102px;
   }
 
   .send-button {

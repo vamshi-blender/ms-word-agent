@@ -127,9 +127,15 @@ function upsertToolCallMessage(tool) {
     response: tool.response,
   };
 
-  const insertionIndex = chatHistory.findIndex(
-    (messageEntry) => messageEntry.role === "assistant" && !String(messageEntry.content || "").trim().length
-  );
+  let insertionIndex = -1;
+
+  for (let index = chatHistory.length - 1; index >= 0; index -= 1) {
+    const messageEntry = chatHistory[index];
+    if (messageEntry.role === "assistant" && !String(messageEntry.content || "").trim().length) {
+      insertionIndex = index;
+      break;
+    }
+  }
 
   if (insertionIndex >= 0) {
     chatHistory.splice(insertionIndex, 0, message);
@@ -483,8 +489,35 @@ async function collectWordContext() {
   return { document, selection };
 }
 
+let userScrolledUp = false;
+
+window.addEventListener("wheel", (e) => {
+  if (e.deltaY < 0) {
+    userScrolledUp = true;
+  }
+}, { passive: true });
+
+window.addEventListener("touchstart", (e) => {
+  window._touchStartY = e.touches[0].clientY;
+}, { passive: true });
+
+window.addEventListener("touchmove", (e) => {
+  if (window._touchStartY !== undefined && e.touches[0].clientY > window._touchStartY) {
+    userScrolledUp = true;
+  }
+}, { passive: true });
+
+window.addEventListener("scroll", () => {
+  const distanceFromBottom = document.body.scrollHeight - window.scrollY - window.innerHeight;
+  if (distanceFromBottom <= 40) {
+    userScrolledUp = false;
+  }
+});
+
 function scrollMessagesToBottom() {
-  messagesElement.scrollTop = messagesElement.scrollHeight;
+  if (!userScrolledUp) {
+    window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" });
+  }
 }
 
 function renderMessages(options = {}) {
@@ -494,9 +527,9 @@ function renderMessages(options = {}) {
         return renderToolMessage(message);
       }
 
+      const id = message._id || "";
       return `
-        <article class="message message-${escapeHtml(message.role)}">
-          <span class="message-role">${escapeHtml(message.role === "assistant" ? "Copilot" : "You")}</span>
+        <article${id ? ` id="${id}"` : ""} class="message message-${escapeHtml(message.role)}">
           <p class="message-body">${escapeHtml(message.content)}</p>
         </article>
       `;
@@ -507,6 +540,16 @@ function renderMessages(options = {}) {
   updateCopyButton();
   if (options.autoScroll !== false) {
     scrollMessagesToBottom();
+  }
+}
+
+function updateStreamingMessage(message) {
+  const el = message._id ? document.getElementById(message._id) : null;
+  if (el) {
+    el.querySelector(".message-body").textContent = message.content;
+    scrollMessagesToBottom();
+  } else {
+    renderMessages();
   }
 }
 
@@ -536,10 +579,13 @@ function resetConversation() {
   setStatus("");
 }
 
+let _msgIdCounter = 0;
+
 function createAssistantPlaceholder() {
   const placeholder = {
     role: "assistant",
     content: "",
+    _id: "msg-" + (++_msgIdCounter),
   };
   chatHistory.push(placeholder);
   renderMessages();
@@ -666,15 +712,15 @@ function normalizeParagraphText(paragraph) {
 }
 
 function getParagraphInsertLocation(operation, index) {
+  if (operation.target === "start") {
+    return Word.InsertLocation.start;
+  }
+
+  if (operation.target === "end") {
+    return Word.InsertLocation.end;
+  }
+
   const requestedLocation = index === 0 ? operation.insertLocation : "after";
-
-  if (operation.target === "end" && (requestedLocation === "end" || requestedLocation === "start")) {
-    return Word.InsertLocation.after;
-  }
-
-  if (operation.target === "start" && (requestedLocation === "start" || requestedLocation === "end")) {
-    return Word.InsertLocation.before;
-  }
 
   return getTextInsertLocation(requestedLocation);
 }
@@ -942,7 +988,22 @@ async function inferLastParagraphFormatting(context) {
   last.load("style,isListItem");
   await context.sync();
 
-  if (!last.isListItem) return { style: last.style, list: null, existingList: null };
+  last.load("alignment,font/name,font/size,font/color");
+  await context.sync();
+
+  if (!last.isListItem) {
+    return {
+      style: last.style,
+      alignment: String(last.alignment || "").toLowerCase(),
+      list: null,
+      existingList: null,
+      font: {
+        fontName: last.font.name || undefined,
+        fontSize: typeof last.font.size === "number" ? last.font.size : undefined,
+        color: String(last.font.color || "").replace("#", "") || undefined,
+      },
+    };
+  }
 
   last.listItem.load("level,listString");
   await context.sync();
@@ -952,17 +1013,85 @@ async function inferLastParagraphFormatting(context) {
   const isNumbered = /^\d+[.)]\s*$/.test(listString.trim());
   return {
     style: last.style,
+    alignment: String(last.alignment || "").toLowerCase(),
     list: { type: isNumbered ? "number" : "bullet", level: last.listItem.level },
     existingList: last.listItem.list,
     lastParagraph: last,
+    font: {
+      fontName: last.font.name || undefined,
+      fontSize: typeof last.font.size === "number" ? last.font.size : undefined,
+      color: String(last.font.color || "").replace("#", "") || undefined,
+    },
   };
+}
+
+async function inferAnchorParagraphFormatting(context, range, operation) {
+  const paragraphs = range.paragraphs;
+  context.load(
+    paragraphs,
+    "items/style,items/alignment,items/isListItem,items/font/name,items/font/size,items/font/color,items/listItem/level,items/listItem/listString"
+  );
+  await context.sync();
+
+  const anchorParagraph =
+    operation.insertLocation === "before" || operation.insertLocation === "start"
+      ? paragraphs.items[0]
+      : paragraphs.items[paragraphs.items.length - 1];
+
+  if (!anchorParagraph) {
+    return null;
+  }
+
+  const listString = anchorParagraph.listItem?.listString || "";
+  const isNumbered = /^\d+[.)]\s*$/.test(String(listString).trim());
+
+  return {
+    style: anchorParagraph.style || undefined,
+    alignment: String(anchorParagraph.alignment || "").toLowerCase() || undefined,
+    list: anchorParagraph.isListItem
+      ? { type: isNumbered ? "number" : "bullet", level: anchorParagraph.listItem.level }
+      : null,
+    font: {
+      fontName: anchorParagraph.font.name || undefined,
+      fontSize: typeof anchorParagraph.font.size === "number" ? anchorParagraph.font.size : undefined,
+      color: String(anchorParagraph.font.color || "").replace("#", "") || undefined,
+    },
+  };
+}
+
+function mergeFormattingDefaults(existingFormatting, fallbackFormatting) {
+  if (!fallbackFormatting) {
+    return existingFormatting;
+  }
+
+  return {
+    ...fallbackFormatting,
+    ...(existingFormatting || {}),
+  };
+}
+
+function applyParagraphDefaults(paragraph, fallbackFormatting) {
+  if (!fallbackFormatting) {
+    return paragraph;
+  }
+
+  const nextParagraph = {
+    ...paragraph,
+    style: paragraph.style || fallbackFormatting.style,
+    alignment: paragraph.alignment || fallbackFormatting.alignment,
+    list: paragraph.list || fallbackFormatting.list || undefined,
+    runs: paragraph.runs.map((run) => ({
+      ...run,
+      formatting: mergeFormattingDefaults(run.formatting, fallbackFormatting.font),
+    })),
+  };
+
+  return nextParagraph;
 }
 
 async function performWriteContentOperation(context, operation) {
   const { range, matchedText } = await resolveInsertRange(context, operation);
-  let insertionPoint = range;
-  let activeList = null;
-  let activeListType = null;
+  const staticAnchor = range;
   const trackedObjects = new Set();
 
   const trackObject = (object) => {
@@ -974,19 +1103,28 @@ async function performWriteContentOperation(context, operation) {
     trackedObjects.add(object);
   };
 
+  trackObject(staticAnchor);
+
   // When inserting at end, always infer formatting from the last paragraph so
-  // we can reuse an existing list instead of calling startNewList() (which fails
-  // when the paragraph is already inside a list context).
+  // we can preserve surrounding formatting if the model omitted it.
   let inferredFormatting = null;
   if (operation.target === "end") {
     inferredFormatting = await inferLastParagraphFormatting(context);
-    trackObject(inferredFormatting?.existingList);
+  } else if (operation.target === "search" || operation.target === "selection") {
+    inferredFormatting = await inferAnchorParagraphFormatting(context, range, operation);
   }
 
   try {
-    for (let index = 0; index < operation.paragraphs.length; index += 1) {
-      const paragraph = operation.paragraphs[index];
+    const paragraphsToInsert = [...operation.paragraphs];
+    const insertAfterAnchor =
+      operation.target === "end" ||
+      operation.target === "selection" && ["after", "end"].includes(operation.insertLocation) ||
+      operation.target === "search" && ["after", "end"].includes(operation.insertLocation);
+    const orderedParagraphs =
+      operation.target === "start" || insertAfterAnchor ? [...paragraphsToInsert].reverse() : paragraphsToInsert;
 
+    for (const currentParagraph of orderedParagraphs) {
+      const paragraph = applyParagraphDefaults(currentParagraph, inferredFormatting);
       // Apply inferred formatting when the paragraph has no explicit style/list
       if (inferredFormatting && !paragraph.list && (!paragraph.style || paragraph.style === "Normal")) {
         if (inferredFormatting.style) paragraph.style = inferredFormatting.style;
@@ -994,40 +1132,24 @@ async function performWriteContentOperation(context, operation) {
       }
 
       const fullText = normalizeParagraphText(paragraph);
-      const location = getParagraphInsertLocation(operation, index);
+      const location = getParagraphInsertLocation(operation, 0);
       let insertedParagraph;
 
-      if (paragraph.list) {
-        // If we already have an active list from a prior iteration, reuse it
-        if (activeList && activeListType === paragraph.list.type) {
-          configureListLevel(activeList, paragraph.list);
-          insertedParagraph = activeList.insertParagraph(fullText, Word.InsertLocation.end);
-          insertedParagraph.listItem.level = getWordListLevel(paragraph.list.level);
-        } else if (inferredFormatting?.existingList && index === 0) {
-          // Append to the existing list at end of document instead of startNewList()
-          const existingList = inferredFormatting.existingList;
-          configureListLevel(existingList, paragraph.list);
-          insertedParagraph = existingList.insertParagraph(fullText, Word.InsertLocation.end);
-          await context.sync();
-          insertedParagraph.listItem.level = getWordListLevel(paragraph.list.level);
-          activeList = existingList;
-          activeListType = paragraph.list.type;
-        } else {
-          insertedParagraph = insertionPoint.insertParagraph(fullText, location);
-          await context.sync();
-          activeList = insertedParagraph.startNewList();
-          trackObject(activeList);
-          activeListType = paragraph.list.type;
-          configureListLevel(activeList, paragraph.list);
-          insertedParagraph.listItem.level = getWordListLevel(paragraph.list.level);
-        }
+      if (operation.target === "start" || operation.target === "end") {
+        insertedParagraph = context.document.body.insertParagraph(fullText, location);
       } else {
-        insertedParagraph =
-          activeList && location === Word.InsertLocation.after
-            ? activeList.insertParagraph(fullText, Word.InsertLocation.after)
-            : insertionPoint.insertParagraph(fullText, location);
-        activeList = null;
-        activeListType = null;
+        insertedParagraph = staticAnchor.insertParagraph(fullText, location);
+      }
+
+      trackObject(insertedParagraph);
+
+      let createdList = null;
+      if (paragraph.list) {
+        await context.sync();
+        createdList = insertedParagraph.startNewList();
+        trackObject(createdList);
+        configureListLevel(createdList, paragraph.list);
+        insertedParagraph.listItem.level = getWordListLevel(paragraph.list.level);
       }
 
       try {
@@ -1045,14 +1167,13 @@ async function performWriteContentOperation(context, operation) {
       }
 
       await applyRunFormattingToParagraph(context, insertedParagraph, paragraph.runs);
-      insertionPoint = insertedParagraph.getRange();
     }
 
     return {
       target: operation.target,
       matchedText,
       paragraphsInserted: operation.paragraphs.length,
-      insertedText: operation.paragraphs.map((paragraph) => normalizeParagraphText(paragraph)).join("\n"),
+      insertedText: paragraphsToInsert.map((paragraph) => normalizeParagraphText(paragraph)).join("\n"),
     };
   } finally {
     if (trackedObjects.size) {
@@ -1403,7 +1524,7 @@ async function streamAgentTurn(requestMessages, context, assistantMessage) {
     async onEvent(event) {
       if (event.type === "token") {
         assistantMessage.content += event.content || "";
-        renderMessages();
+        updateStreamingMessage(assistantMessage);
         return;
       }
 
@@ -1485,6 +1606,7 @@ async function sendMessage(rawMessage) {
 
   pruneTransientMessages();
   chatHistory.push({ role: "user", content: message });
+  userScrolledUp = false;
   renderMessages();
   renderToolActivity([]);
   chatInputElement.value = "";
@@ -1521,6 +1643,13 @@ Office.onReady((info) => {
   composerElement.addEventListener("submit", async (event) => {
     event.preventDefault();
     await sendMessage(chatInputElement.value);
+  });
+
+  chatInputElement.addEventListener("keydown", async (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      await sendMessage(chatInputElement.value);
+    }
   });
 
   clearChatButtonElement.addEventListener("click", () => {

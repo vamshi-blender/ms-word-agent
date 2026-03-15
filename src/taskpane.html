@@ -6,6 +6,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Document Copilot</title>
     <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/taskpane.css" />
   </head>
   <body>
@@ -19,10 +22,8 @@
     >
       {}
     </button>
-    <button id="copy-chat" class="floating-copy" type="button" title="Copy conversation">
-      Copy
-    </button>
-    <button id="clear-chat" class="floating-clear" type="button">Clear chat</button>
+    <button id="clear-chat" class="floating-clear" type="button" title="Clear chat" aria-label="Clear chat">+</button>
+    <button id="copy-chat" class="floating-copy" type="button" title="Copy conversation" aria-label="Copy conversation">C</button>
 
     <main class="chat-stage">
       <section id="messages" class="messages" aria-live="polite"></section>

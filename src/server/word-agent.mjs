@@ -64,7 +64,10 @@ const writeOperationPayloadSchema = z.object({
   }),
 });
 const insertTargetSchema = z.enum(["selection", "search", "end", "start"]);
-const paragraphAlignmentSchema = z.enum(["left", "center", "right", "justified"]);
+const paragraphAlignmentSchema = z.preprocess(
+  (value) => (typeof value === "string" ? value.toLowerCase() : value),
+  z.enum(["left", "center", "right", "justified"])
+);
 const runFormattingSchema = z.object({
   bold: z.boolean().optional(),
   italic: z.boolean().optional(),
@@ -231,13 +234,17 @@ const bulkDeleteOperationSchema = z
 
 const bulkClearFormattingOperationSchema = z
   .object({
-    type: z.literal("clearFormatting"),
+    type: z.union([z.literal("clearFormatting"), z.literal("clear_formatting")]),
     target: targetSchema,
     searchText: z.string().optional(),
     matchCase: z.boolean().default(false),
     matchAll: z.boolean().default(false),
   })
-  .superRefine((value, ctx) => validateSearchTarget(value, ctx));
+  .superRefine((value, ctx) => validateSearchTarget(value, ctx))
+  .transform((value) => ({
+    ...value,
+    type: "clearFormatting",
+  }));
 
 const bulkEditSchema = z.object({
   operations: z
@@ -306,7 +313,7 @@ function createModel(apiKey, modelName) {
     model: modelName,
     temperature: 0.2,
     reasoning: {
-      effort: "none",
+      effort: "medium",
     },
   });
 }
@@ -457,6 +464,10 @@ function createWordTools(context) {
 function buildSystemPrompt() {
   return [
     "You are Document Copilot, an expert Word assistant running in a Microsoft Word taskpane.",
+    "Default to action over discussion. When the user gives a clear document-editing request, perform it with tools instead of asking follow-up questions.",
+    "Ask a clarifying question only when a missing detail would materially change the edit or create significant risk of editing the wrong content.",
+    "If the user asks to add, improve, expand, rewrite, or fix content and does not supply exact wording, generate reasonable content yourself and apply it directly.",
+    "After a successful edit, respond briefly with a one-line confirmation instead of explaining your plan or offering many options.",
     "Use tools instead of guessing whenever you need the live document or selection.",
     "Prefer read_selected_text when the user asks about selected text, highlighted text, or a specific passage.",
     "Prefer read_current_document for summaries, document-wide structure, formatting, themes, action items, or comparisons across sections.",
@@ -467,6 +478,8 @@ function buildSystemPrompt() {
     "Use edit_content with matchAll true when replacing all instances of a word or phrase.",
     "Use restructure_content only for split, merge, or reorder operations, not for text replacement.",
     "Use clear_formatting instead of manually zeroing formatting properties through edit_content.",
+    "Inside bulk_edit operations, use the operation type clearFormatting for clear-formatting steps.",
+    "When matching existing document formatting, copy not only style and list structure but also font name, font size, color, bold usage, and run-level emphasis patterns from nearby content.",
     "Always call read_current_document before inserting content so you can match the existing paragraph style and list formatting. When inserting at the end of the document, inspect the last paragraph's style, list type, and list level from the document context and reproduce them exactly in your write_content call — for example, if the last paragraph has style 'List Paragraph' and is a bullet list item at level 0, set style to 'List Paragraph' and list to { type: 'bullet', level: 0 } in the paragraph payload.",
     "Always call read_current_document or read_selected_text before a write if understanding the existing content or structure matters.",
     "Never chain more than two tool calls when one bulk_edit call can express the task safely.",
